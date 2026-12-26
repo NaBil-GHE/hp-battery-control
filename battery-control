@@ -1,0 +1,255 @@
+#!/usr/bin/env python3
+"""Battery status and firmware health profile control for HP laptops (hp-bioscfg).
+
+Only documented sysfs interfaces are used. No EC, ACPI-method or raw WMI access.
+"""
+
+import argparse
+import errno
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+# The overrides exist for tests and are ignored for root.
+_test = os.geteuid() != 0
+SYSFS = Path(os.environ.get("BATTERY_CONTROL_SYSFS", "/sys") if _test else "/sys")
+STATE = Path(
+    os.environ.get("BATTERY_CONTROL_STATE", "/var/lib/battery-control")
+    if _test
+    else "/var/lib/battery-control"
+)
+
+PROFILES = {
+    "health": "Maximize Battery Health Management",
+    "automatic": "Let HP Manage My Battery Health",
+    "capacity": "Minimize Battery Health Management",
+}
+BHM = "Battery Health Manager"
+
+EXIT_FAILED = 1
+EXIT_UNSUPPORTED = 3
+EXIT_PERMISSION = 4
+
+
+class CliError(Exception):
+    def __init__(self, message, code=EXIT_FAILED):
+        super().__init__(message)
+        self.code = code
+
+
+def read(path):
+    try:
+        return path.read_text().strip()
+    except OSError:
+        return None
+
+
+def number(path, scale=1):
+    value = read(path)
+    try:
+        return int(value) / scale
+    except (TypeError, ValueError):
+        return None
+
+
+def battery():
+    for name in sorted((SYSFS / "class/power_supply").glob("BAT*")):
+        return name
+    raise CliError("no battery found", EXIT_UNSUPPORTED)
+
+
+def mains_online():
+    for supply in sorted((SYSFS / "class/power_supply").glob("*")):
+        if read(supply / "type") == "Mains":
+            return read(supply / "online") == "1"
+    return None
+
+
+def attributes():
+    return SYSFS / "class/firmware-attributes/hp-bioscfg/attributes"
+
+
+def attribute(name):
+    return read(attributes() / name / "current_value")
+
+
+def profile_name(value):
+    return next((k for k, v in PROFILES.items() if v == value), None)
+
+
+def status():
+    bat = battery()
+    volts = number(bat / "voltage_now", 1e6)
+    amps = number(bat / "current_now", 1e6)
+    full = number(bat / "charge_full", 1000)
+    design = number(bat / "charge_full_design", 1000)
+    now = number(bat / "charge_now", 1000)
+    bhm = attribute(BHM)
+    return {
+        "ac_online": mains_online(),
+        "status": read(bat / "status"),
+        "capacity_percent": number(bat / "capacity"),
+        "current_a": amps,
+        "voltage_v": volts,
+        "battery_power_w": round(volts * amps, 2) if None not in (volts, amps) else None,
+        "charge_now_mah": now,
+        "charge_full_mah": full,
+        "charge_full_design_mah": design,
+        "charge_now_over_full_percent": round(100 * now / full, 1) if now is not None and full else None,
+        "health_percent": round(100 * full / design, 1) if full is not None and design else None,
+        "cycle_count": number(bat / "cycle_count"),
+        "profile": profile_name(bhm),
+        "battery_health_manager": bhm,
+        "fast_charge": attribute("Fast Charge"),
+        "adaptive_optimizer_status": attribute("Adaptive Battery Optimizer Status"),
+        "pending_reboot": read(attributes() / "pending_reboot") == "1",
+    }
+
+
+def capabilities():
+    bat = battery()
+    behaviours = read(bat / "charge_behaviour")
+    return {
+        "true_bypass": False,
+        "charge_behaviour": behaviours.replace("[", "").replace("]", "").split() if behaviours else [],
+        "start_threshold": (bat / "charge_control_start_threshold").exists(),
+        "end_threshold": (bat / "charge_control_end_threshold").exists(),
+        "health_profile_attribute": (attributes() / BHM / "current_value").exists(),
+        "notes": [
+            "true_bypass: no supported interface to request or verify it.",
+            "Profile writes use hp-bioscfg; this firmware may reject them. "
+            "F10 setup is the fallback.",
+        ],
+    }
+
+
+def kernel_release():
+    return os.uname().release
+
+
+def unsafe_to_write():
+    """Ubuntu 7.0.0 kernels before -45 overflow a kernel heap buffer on every
+    firmware write when no BIOS Setup password is set."""
+    match = re.match(r"7\.0\.0-(\d+)-", kernel_release())
+    password = read(attributes().parent / "authentication/Setup Password/is_enabled")
+    return bool(match) and int(match.group(1)) < 45 and password != "1"
+
+
+def write_profile(value):
+    """Write the health profile and confirm it by reading it back."""
+    if unsafe_to_write():
+        raise CliError(f"not writing: kernel {kernel_release()} has an hp_bioscfg heap "
+                       "overflow that also makes the BIOS reject the change.\n"
+                       "Boot Ubuntu 7.0.0-45 or newer, then retry.", EXIT_UNSUPPORTED)
+    target = attributes() / BHM / "current_value"
+    if not target.exists():
+        raise CliError("this system has no HP Battery Health Manager attribute "
+                       "(is hp_bioscfg loaded?)", EXIT_UNSUPPORTED)
+    allowed = (read(target.parent / "possible_values") or "").split(";")
+    if value not in allowed:
+        raise CliError(f"firmware does not offer {value!r}", EXIT_UNSUPPORTED)
+    try:
+        fd = os.open(target, os.O_WRONLY | os.O_TRUNC)
+        try:
+            os.write(fd, value.encode())
+        finally:
+            os.close(fd)
+    except PermissionError as exc:
+        # Also covers EACCES returned by the firmware when a BIOS password is set.
+        raise CliError("permission denied: run with sudo (a BIOS password also "
+                       "causes this)", EXIT_PERMISSION) from exc
+    except OSError as exc:
+        if exc.errno == errno.EINVAL:
+            raise CliError(
+                "the BIOS rejected the change (EINVAL). The setting is unchanged.\n"
+                "See 'journalctl -k | grep hp_bioscfg'. Change it in BIOS setup instead:\n"
+                "F10 > Advanced > Power Management Options > Battery Health Manager.") from exc
+        raise CliError(f"write failed: {exc}") from exc
+    if read(target) != value:
+        raise CliError("write was accepted but the value did not change")
+
+
+def set_profile(name):
+    value = PROFILES[name]
+    current = attribute(BHM)
+    if current == value:
+        print(f"profile is already '{name}'")
+        return
+    saved = STATE / "original-profile"
+    created = False
+    if current and not saved.exists():
+        try:
+            STATE.mkdir(parents=True, exist_ok=True)
+            saved.write_text(current + "\n")
+            created = True
+        except PermissionError as exc:
+            raise CliError("permission denied: run with sudo", EXIT_PERMISSION) from exc
+    try:
+        write_profile(value)
+    except CliError:
+        if created:
+            saved.unlink()
+        raise
+    print(f"profile set to '{name}'. Reboot, then check 'battery-control status'.")
+
+
+def restore():
+    saved = STATE / "original-profile"
+    value = read(saved)
+    if value is None:
+        print("nothing to restore: this tool has not changed any setting")
+        return
+    write_profile(value)
+    saved.unlink()
+    print(f"restored: {value}")
+
+
+def show(data, as_json):
+    if as_json:
+        print(json.dumps(data, indent=2))
+        return
+    for key, value in data.items():
+        if isinstance(value, list):
+            value = ", ".join(value) or "none"
+        elif isinstance(value, bool):
+            value = "yes" if value else "no"
+        print(f"{key:30} {'unknown' if value is None else value}")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="battery-control", description=__doc__.splitlines()[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+    for name in ("status", "capabilities"):
+        sub.add_parser(name).add_argument("--json", action="store_true")
+    sub.add_parser("bypass").add_argument("state", choices=["on", "off"])
+    sub.add_parser("limit").add_argument("percent", type=int)
+    sub.add_parser("profile").add_argument("name", choices=list(PROFILES))
+    sub.add_parser("restore")
+    args = parser.parse_args(argv)
+
+    try:
+        if args.command == "status":
+            show(status(), args.json)
+        elif args.command == "capabilities":
+            show(capabilities(), args.json)
+        elif args.command == "bypass":
+            raise CliError("Bypass Charging is not supported: no interface on this system "
+                           "controls or verifies it.", EXIT_UNSUPPORTED)
+        elif args.command == "limit":
+            raise CliError("custom charge limits are not supported: the firmware exposes no "
+                           "threshold. 'profile health' (about 80%) is the only cap.",
+                           EXIT_UNSUPPORTED)
+        elif args.command == "profile":
+            set_profile(args.name)
+        else:
+            restore()
+    except CliError as exc:
+        print(f"battery-control: {exc}", file=sys.stderr)
+        return exc.code
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
