@@ -5,5 +5,5 @@ Name[ar]=التحكم بالبطارية
 Comment=Battery status and HP health profile
 Comment[ar]=حالة البطارية ووضع الحفاظ عليها
 Exec=plasmawindowed nabil.ember.battery
-Icon=battery-good
+Icon=hp-battery-control
 Categories=Settings;System;

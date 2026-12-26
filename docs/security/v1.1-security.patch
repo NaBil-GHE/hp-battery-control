@@ -1,0 +1,162 @@
+diff -ruN -x __pycache__ a/app/contents/ui/main.qml b/app/contents/ui/main.qml
+--- a/app/contents/ui/main.qml	2026-12-26 14:51:04.000000000 +0100
++++ b/app/contents/ui/main.qml	2026-12-26 15:09:27.921064957 +0100
+@@ -242,7 +242,7 @@
+                 Layout.fillWidth: true
+                 visible: root.info !== null && root.info.write_blocked
+                 type: Kirigami.MessageType.Warning
+-                text: "التغيير مقفل: هذا الـ kernel فيه خلل. أقلع على 7.0.0-45 أو أحدث."
++                text: "التغيير مقفل: هذا الـ kernel غير مُتحقق منه. المُتحقق: Ubuntu 7.0.0-45 أو أحدث."
+             }
+             Kirigami.InlineMessage {
+                 Layout.fillWidth: true
+diff -ruN -x __pycache__ a/battery-control b/battery-control
+--- a/battery-control	2026-12-26 14:51:04.000000000 +0100
++++ b/battery-control	2026-12-26 15:09:27.920890238 +0100
+@@ -9,6 +9,7 @@
+ import json
+ import os
+ import re
++import stat
+ import sys
+ from pathlib import Path
+ 
+@@ -131,20 +132,46 @@
+     return os.uname().release
+ 
+ 
++def ubuntu_signature():
++    return read(Path("/proc/version_signature"))
++
++
+ def unsafe_to_write():
+-    """Ubuntu 7.0.0 kernels before -45 overflow a kernel heap buffer on every
+-    firmware write when no BIOS Setup password is set."""
+-    match = re.match(r"7\.0\.0-(\d+)-", kernel_release())
+-    password = read(attributes().parent / "authentication/Setup Password/is_enabled")
+-    return bool(match) and int(match.group(1)) < 45 and password != "1"
++    """CVE-2026-138829: hp_bioscfg overflows a kernel heap buffer on a write
++    made without a password. Only kernels verified to carry the fix may write."""
++    release = kernel_release()
++    match = re.fullmatch(r"7\.0\.0-(\d+)-generic", release)
++    if not match or int(match.group(1)) < 45:
++        return True
++    signature = (ubuntu_signature() or "").split()
++    return not (len(signature) >= 2 and signature[0] == "Ubuntu" and re.fullmatch(
++        rf"7\.0\.0-{match.group(1)}\.\d+-generic", signature[1]))
++
++
++def user_writable_code():
++    """True when root is running a file that someone else could have edited."""
++    if os.geteuid() != 0:
++        return False
++    script = Path(__file__).resolve()
++    for path in (script, *script.parents):
++        info = os.lstat(path)
++        if (info.st_uid != 0 or info.st_mode & stat.S_IWOTH
++                or (info.st_mode & stat.S_IWGRP and info.st_gid != 0)):
++            return True
++    return False
+ 
+ 
+ def write_profile(value):
+     """Write the health profile and confirm it by reading it back."""
++    if user_writable_code():
++        raise CliError("refusing to write as root from user-writable code; run "
++                       "'sh install.sh' and use the installed copy", EXIT_PERMISSION)
+     if unsafe_to_write():
+-        raise CliError(f"not writing: kernel {kernel_release()} has an hp_bioscfg heap "
+-                       "overflow that also makes the BIOS reject the change.\n"
+-                       "Boot Ubuntu 7.0.0-45 or newer, then retry.", EXIT_UNSUPPORTED)
++        raise CliError(f"not writing: kernel {kernel_release()} is not verified to be free "
++                       "of an hp_bioscfg heap overflow (CVE-2026-138829).\n"
++                       "Verified: Ubuntu 7.0.0-45-generic or newer 7.0.0.", EXIT_UNSUPPORTED)
++    if value not in PROFILES.values():
++        raise CliError("refusing an unknown profile value", EXIT_UNSUPPORTED)
+     target = attributes() / BHM / "current_value"
+     if not target.exists():
+         raise CliError("this system has no HP Battery Health Manager attribute "
+diff -ruN -x __pycache__ a/collect-root-diagnostics.sh b/collect-root-diagnostics.sh
+--- a/collect-root-diagnostics.sh	2026-12-26 14:51:04.000000000 +0100
++++ b/collect-root-diagnostics.sh	2026-12-26 15:09:27.921326056 +0100
+@@ -1,13 +1,18 @@
+ #!/bin/sh
+ # Read-only: copies firmware tables and kernel messages into ./diag for analysis.
+ # Changes no setting. MSDM (which holds the Windows product key) is not copied.
++# Run as yourself. Only the reads use sudo; every file is created by your user,
++# so no part of this user-writable script runs as root.
+ set -eu
+-[ "$(id -u)" -eq 0 ] || { echo "run with: sudo sh $0" >&2; exit 1; }
++[ "$(id -u)" -ne 0 ] || { echo "run without sudo: sh $0" >&2; exit 1; }
++umask 077
+ out="$(cd "$(dirname "$0")" && pwd)/diag"
+ mkdir "$out"    # fails if it already exists, so nothing is overwritten
+-cd /sys/firmware/acpi/tables
+-cat DSDT > "$out/DSDT.aml"
+-for t in SSDT*; do cat "$t" > "$out/$t.aml"; done
+-journalctl -k -b --no-pager | grep -Ei 'bioscfg|hp.wmi|wmi|battery|ACPI (BIOS )?Error' > "$out/kernel.log" || true
+-chown -R "${SUDO_USER:-root}:" "$out"
++tables=/sys/firmware/acpi/tables
++sudo /usr/bin/cat "$tables/DSDT" > "$out/DSDT.aml"
++for t in "$tables"/SSDT*; do
++    sudo /usr/bin/cat "$t" > "$out/${t##*/}.aml"
++done
++sudo /usr/bin/journalctl -k -b --no-pager \
++    | grep -Ei 'bioscfg|hp.wmi|wmi|battery|ACPI (BIOS )?Error' > "$out/kernel.log" || true
+ echo "Done: $out"
+diff -ruN -x __pycache__ a/README.md b/README.md
+--- a/README.md	2026-12-26 14:51:04.000000000 +0100
++++ b/README.md	2026-12-26 15:09:27.921512193 +0100
+@@ -11,15 +11,15 @@
+ ```
+ 
+ ```bash
+-sudo ./battery-control profile health
++sudo /usr/local/libexec/hp-battery-control profile health
+ ```
+ 
+ ```bash
+-sudo ./battery-control restore
++sudo /usr/local/libexec/hp-battery-control restore
+ ```
+ 
+ - True Bypass Charging and custom thresholds are not supported; `bypass` and `limit` say so and exit 3.
+-- Profile writes are refused on Ubuntu 7.0.0 kernels before `-45` with no BIOS Setup password, because of an `hp_bioscfg` heap overflow.
++- Profile writes are allowed only on Ubuntu `7.0.0-45-generic` or newer 7.0.0 kernels, because of an `hp_bioscfg` heap overflow (CVE-2026-138829).
+ - On 7.0.0-56, `profile health` and `restore` work on the real machine. Whether the profile then limits charging to about 80% is not yet tested.
+ 
+ Details, evidence and rollback: [REPORT.md](REPORT.md).
+diff -ruN -x __pycache__ a/test_battery_control.py b/test_battery_control.py
+--- a/test_battery_control.py	2026-12-26 14:51:04.000000000 +0100
++++ b/test_battery_control.py	2026-12-26 15:09:27.921247483 +0100
+@@ -22,6 +22,10 @@
+         patch = mock.patch.object(bc, "kernel_release", return_value="7.0.0-56-generic")
+         self.release = patch.start()
+         self.addCleanup(patch.stop)
++        signature = mock.patch.object(bc, "ubuntu_signature",
++                                      return_value="Ubuntu 7.0.0-56.56-generic 7.0.14")
++        signature.start()
++        self.addCleanup(signature.stop)
+         tmp = tempfile.TemporaryDirectory()
+         self.addCleanup(tmp.cleanup)
+         root = Path(tmp.name)
+@@ -86,6 +90,19 @@
+         write.assert_not_called()
+         self.assertFalse((bc.STATE / "original-profile").exists())
+ 
++    def test_unverified_kernels_are_refused(self):
++        for release in ("6.17.4-arch1-1", "6.8.0-90-generic", "7.1.0-99-generic",
++                        "7.0.0-56-lowlatency", ""):
++            self.release.return_value = release
++            self.assertTrue(bc.unsafe_to_write(), release)
++
++    def test_bios_password_does_not_unblock(self):
++        role = bc.attributes().parent / "authentication/Setup Password"
++        role.mkdir(parents=True)
++        (role / "is_enabled").write_text("1\n")
++        self.release.return_value = "7.0.0-44-generic"
++        self.assertTrue(bc.unsafe_to_write())
++
+ 
+ if __name__ == "__main__":
+     unittest.main()

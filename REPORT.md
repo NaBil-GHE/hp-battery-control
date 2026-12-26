@@ -33,7 +33,7 @@ Relevant `hp-bioscfg` attributes:
 
 ## Root cause of the failed write
 
-**A heap buffer overflow in `hp_bioscfg`, triggered when no BIOS Setup password is set.**
+**A heap buffer overflow in `hp_bioscfg`, triggered when no BIOS Setup password is set** ([CVE-2026-138829](https://www.cve.org/CVERecord?id=CVE-2026-138829)).
 
 1. `hp_calculate_security_buffer("")` reserves 4 bytes for the empty password field.
 2. `hp_populate_security_buffer("")` writes `<utf-16/>` there anyway, which takes 20 bytes.
@@ -64,7 +64,7 @@ Ruled out: the value string (the driver matches it exactly before calling the BI
 
 ## Testing the 80 % limit
 
-1. `sudo ./battery-control profile health`
+1. `sudo /usr/local/libexec/hp-battery-control profile health` (after `sh install.sh`)
 2. Reboot (assumed necessary; not verified).
 3. Plug in AC and watch `./battery-control status`.
 
@@ -73,7 +73,7 @@ If Linux still refuses: F10 at power-on, then Advanced > Power Management Option
 ### Rollback
 
 ```bash
-sudo ./battery-control restore
+sudo /usr/local/libexec/hp-battery-control restore
 ```
 
 Or without the tool:
@@ -107,20 +107,11 @@ After enabling the health profile, what to expect and check:
 
 Upstream `hp-wmi` now has `charge_behaviour` (auto, inhibit-charge, force-discharge) using HP WMI command 0x2b ([patch](https://lore.kernel.org/platform-driver-x86/20261001031012.48473-3-sim@shangen.org/)). The source on the master branch lists boards 8C17, 8C15 and 8E3B only. Neither installed Ubuntu kernel has it.
 
-To learn whether board 880D has the firmware methods, `sudo sh collect-root-diagnostics.sh` copies the DSDT and SSDT tables into `diag/` (read-only). Method names `GBCO`/`SBCO` in them would justify a closer look; it would not prove the feature works. Enabling it would need a patched, signed module because Secure Boot is on. I have not done this and would not without your approval.
+To learn whether board 880D has the firmware methods, `sh collect-root-diagnostics.sh` (it asks for `sudo` only to read) copies the DSDT and SSDT tables into `diag/` (read-only). Method names `GBCO`/`SBCO` in them would justify a closer look; it would not prove the feature works. Enabling it would need a patched, signed module because Secure Boot is on. I have not done this and would not without your approval.
 
 ## CLI
 
-`battery-control` (Python 3, no dependencies), tests in `test_battery_control.py` (fake sysfs, 5 pass). `profile health` and `restore` have also been run on the real machine on 7.0.0-56.
-
-| Command | Behaviour |
-|---|---|
-| `status [--json]`, `capabilities [--json]` | work now, no root |
-| `profile health\|automatic\|capacity` | needs root; refused on the buggy kernel |
-| `restore` | puts back the value saved before the first change |
-| `bypass on\|off`, `limit N` | exit 3 with an explanation |
-
-For a Plasma 6 widget: poll `status --json`, and run profile changes through a `pkexec` helper installed in a root-owned path. Do not give a user-writable script root rights.
+See [README.md](README.md) for commands and the privilege model, and [docs/AUDIT.md](docs/AUDIT.md) for the reliability and security audit that followed this investigation.
 
 ## Confirmed and assumed
 

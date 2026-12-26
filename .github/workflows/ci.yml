@@ -13,14 +13,37 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - name: Unit tests (fake sysfs)
-        run: python3 -m unittest -v test_battery_control
-      - name: Check shell scripts and app metadata
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Tools
         run: |
-          sh -n install.sh
-          sh -n collect-root-diagnostics.sh
+          sudo apt-get update -q
+          sudo apt-get install -yq shellcheck pyflakes3 qt6-declarative-dev-tools libxml2-utils
+      # The window tests skip here: the runner has no Plasma. Run them on a KDE machine.
+      - name: Unit, installation and packaging tests (fake data)
+        run: python3 -m unittest -v test_battery_control test_features test_install test_gui
+      - name: Static analysis
+        run: pyflakes3 battery-control batterycontrol ./*.py
+      - name: Shell scripts and data files
+        run: |
+          shellcheck install.sh collect-root-diagnostics.sh packaging/debian/build.sh
           python3 -m json.tool app/metadata.json >/dev/null
+          xmllint --noout --nonet data/hp-battery-control.svg data/*.policy.in
+      - name: QML syntax
+        run: |
+          qmlformat=/usr/lib/qt6/bin/qmlformat
+          for file in app/contents/ui/*.qml; do
+            "$qmlformat" "$file" >/dev/null || { echo "$file does not parse" >&2; exit 1; }
+          done
+          # Prove the check can fail: a broken file must be rejected.
+          printf 'import QtQuick\nItem {\n' > "$RUNNER_TEMP/broken.qml"
+          if "$qmlformat" "$RUNNER_TEMP/broken.qml" >/dev/null 2>&1; then
+            echo "qmlformat accepted a broken file" >&2
+            exit 1
+          fi
+      - name: Build the Debian package
+        run: sh packaging/debian/build.sh
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -29,16 +52,25 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - name: Create or update the release
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      # Always a draft: a person reviews and publishes it.
+      - name: Prepare a draft release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           name="hp-battery-control-$GITHUB_REF_NAME"
           git archive --format=tar.gz --prefix="$name/" -o "$name.tar.gz" HEAD
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" "$name.tar.gz" --clobber
-          else
-            gh release create "$GITHUB_REF_NAME" "$name.tar.gz" \
-              --verify-tag --title "$GITHUB_REF_NAME" --generate-notes
+          files="$name.tar.gz"
+          if [ -f packaging/debian/build.sh ]; then
+            sh packaging/debian/build.sh
+            files="$files $(echo dist/*.deb)"
           fi
+          sha256sum $files > SHA256SUMS
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "A release for $GITHUB_REF_NAME already exists; not replacing its files." >&2
+            exit 1
+          fi
+          gh release create "$GITHUB_REF_NAME" $files SHA256SUMS \
+            --draft --verify-tag --title "$GITHUB_REF_NAME" --generate-notes
