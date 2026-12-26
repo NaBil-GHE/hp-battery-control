@@ -1,0 +1,44 @@
+name: CI and release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unit tests (fake sysfs)
+        run: python3 -m unittest -v test_battery_control
+      - name: Check shell scripts and app metadata
+        run: |
+          sh -n install.sh
+          sh -n collect-root-diagnostics.sh
+          python3 -m json.tool app/metadata.json >/dev/null
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          name="hp-battery-control-$GITHUB_REF_NAME"
+          git archive --format=tar.gz --prefix="$name/" -o "$name.tar.gz" HEAD
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "$name.tar.gz" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "$name.tar.gz" \
+              --verify-tag --title "$GITHUB_REF_NAME" --generate-notes
+          fi
