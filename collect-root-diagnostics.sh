@@ -3,6 +3,7 @@
 # Changes no setting. MSDM (which holds the Windows product key) is not copied.
 # Run as yourself. Only the reads use sudo; every file is created by your user,
 # so no part of this user-writable script runs as root.
+# shellcheck disable=SC2024  # redirects are meant to run as the user, not root
 set -eu
 [ "$(id -u)" -ne 0 ] || { echo "run without sudo: sh $0" >&2; exit 1; }
 umask 077
