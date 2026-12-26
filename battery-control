@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3 -I
 """Battery status and firmware health profile control for HP laptops (hp-bioscfg).
 
 Only documented sysfs interfaces are used. No EC, ACPI-method or raw WMI access.
@@ -105,6 +105,8 @@ def status():
         "fast_charge": attribute("Fast Charge"),
         "adaptive_optimizer_status": attribute("Adaptive Battery Optimizer Status"),
         "pending_reboot": read(attributes() / "pending_reboot") == "1",
+        "restorable": (STATE / "original-profile").exists(),
+        "write_blocked": unsafe_to_write(),
     }
 
 
@@ -183,6 +185,9 @@ def set_profile(name):
         try:
             STATE.mkdir(parents=True, exist_ok=True)
             saved.write_text(current + "\n")
+            # The unprivileged status command must be able to see it.
+            STATE.chmod(0o755)
+            saved.chmod(0o644)
             created = True
         except PermissionError as exc:
             raise CliError("permission denied: run with sudo", EXIT_PERMISSION) from exc

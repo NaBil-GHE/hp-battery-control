@@ -1,0 +1,12 @@
+{
+  "KPackageStructure": "Plasma/Applet",
+  "KPlugin": {
+    "Id": "nabil.ember.battery",
+    "Name": "Battery Control",
+    "Name[ar]": "التحكم بالبطارية",
+    "Description": "Battery status and HP health profile",
+    "Icon": "battery-good",
+    "Version": "0.1"
+  },
+  "X-Plasma-API-Minimum-Version": "6.0"
+}

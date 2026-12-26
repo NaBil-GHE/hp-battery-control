@@ -49,6 +49,14 @@ class Fake(unittest.TestCase):
         self.assertEqual(data["health_percent"], 65.7)
         self.assertEqual(data["profile"], "automatic")
 
+    def test_status_tells_the_window_what_is_possible(self):
+        self.assertFalse(bc.status()["restorable"])
+        self.assertFalse(bc.status()["write_blocked"])
+        self.run_cli("profile", "health")
+        self.assertTrue(bc.status()["restorable"])
+        self.release.return_value = "7.0.0-44-generic"
+        self.assertTrue(bc.status()["write_blocked"])
+
     def test_unsupported(self):
         for argv in (("bypass", "on"), ("bypass", "off"), ("limit", "80")):
             self.assertEqual(self.run_cli(*argv)[0], bc.EXIT_UNSUPPORTED)

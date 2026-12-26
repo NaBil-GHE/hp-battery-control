@@ -24,6 +24,14 @@ sudo ./battery-control restore
 
 Details, evidence and rollback: [REPORT.md](REPORT.md).
 
+## Window app (KDE Plasma 6)
+
+```bash
+sh install.sh
+```
+
+Then open "Battery Control" from the application menu. Changes ask for your password. Uninstall with `sh install.sh --remove`.
+
 ## Tests
 
 ```bash
