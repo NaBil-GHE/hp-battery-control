@@ -1,6 +1,6 @@
 # HP EliteBook 840 G8: battery charging control on Linux
 
-Date: 2026-12-26. All diagnostics were unprivileged and read-only. No setting was changed by this investigation.
+Date: 2026-12-26. The diagnostics were unprivileged and read-only. Afterwards the owner applied the health profile with `sudo` and then restored it, so the original setting is in place.
 
 ## Short answer
 
@@ -9,13 +9,13 @@ Date: 2026-12-26. All diagnostics were unprivileged and read-only. No setting wa
 | True Bypass Charging | **Not supported.** No Linux interface exposes it and no HP document found describes it for this model. |
 | Charge inhibition (stop charging on demand) | **Not available now.** Newer upstream `hp-wmi` offers it for a few other HP boards; board 880D is not one, and whether its firmware implements it is unknown. |
 | Custom start/stop thresholds | **Not available.** No standard or firmware attribute exposes them. |
-| Firmware health limit (Battery Health Manager) | **Available in the firmware** (F10 setup). Writing it from Linux failed because of a kernel bug; the fixed kernel is installed but not yet running. Not yet tested on it. |
+| Firmware health limit (Battery Health Manager) | **Available in the firmware** (F10 setup). Writing it from Linux failed on 7.0.0-44 because of a kernel bug. **The write and the rollback both work on 7.0.0-56.** Its effect on charging is not yet tested. |
 
 ## Hardware and firmware
 
 - HP EliteBook 840 G8, product version SBKPFV3, board 880D
 - BIOS T76 01.24.02 (05/04/2026), EC 48.87
-- Ubuntu 26.04.1, running 7.0.0-44-generic; 7.0.0-56-generic also installed
+- Ubuntu 26.04.1; investigated on 7.0.0-44-generic, then retested on 7.0.0-56-generic
 - Secure Boot on, kernel lockdown `integrity`
 - No BIOS Setup password, no Power-On password, Secure Platform Management not provisioned
 - Battery: 4590 mAh design, 3017 mAh full (**65.7 %** of design), 189 cycles
@@ -51,15 +51,22 @@ A second, cosmetic bug: the log says "Invalid command type". The driver reads th
 
 Ruled out: the value string (the driver matches it exactly before calling the BIOS), the trailing newline (stripped), read-only permission (mode 0644), and a missing password (none is set).
 
-**Do not retry the write on 7.0.0-44.** Each attempt corrupts kernel heap memory. Since you already tried, reboot soon.
+**Do not retry the write on 7.0.0-44.** Each attempt corrupts kernel heap memory.
 
-## What to do
+## Result on 7.0.0-56
 
-1. Reboot. 7.0.0-56 should boot by default; check with `uname -r`.
-2. Record the current state: `./battery-control status`
-3. `sudo ./battery-control profile health`
-4. Reboot (HP's documented tools apply this setting through BIOS setup; assume a restart is needed).
-5. Plug in AC and watch `./battery-control status`.
+| Step | Result |
+|---|---|
+| `sudo battery-control profile health` | succeeded; `current_value` read back `Maximize Battery Health Management` |
+| `sudo battery-control restore` | succeeded; `Let HP Manage My Battery Health` again |
+
+`pending_reboot` stayed 0, and no `hp_bioscfg` error was logged after the health write. There was no restart between the two steps, so whether the setting persists across a restart and changes charging is untested.
+
+## Testing the 80 % limit
+
+1. `sudo ./battery-control profile health`
+2. Reboot (assumed necessary; not verified).
+3. Plug in AC and watch `./battery-control status`.
 
 If Linux still refuses: F10 at power-on, then Advanced > Power Management Options > Battery Health Manager > Maximize Battery Health Management.
 
@@ -79,7 +86,7 @@ echo "Let HP Manage My Battery Health" | sudo tee "/sys/class/firmware-attribute
 
 ## Measurements
 
-There is no "after" measurement, because nothing has been changed successfully.
+There is no "after" measurement: the health profile was applied only briefly, on battery power and with no restart.
 
 | | AC | Status | Capacity | Current | Voltage | Battery power |
 |---|---|---|---|---|---|---|
@@ -104,7 +111,7 @@ To learn whether board 880D has the firmware methods, `sudo sh collect-root-diag
 
 ## CLI
 
-`battery-control` (Python 3, no dependencies), tests in `test_battery_control.py` (fake sysfs, 5 pass). The privileged write path has **not** been run on real hardware.
+`battery-control` (Python 3, no dependencies), tests in `test_battery_control.py` (fake sysfs, 5 pass). `profile health` and `restore` have also been run on the real machine on 7.0.0-56.
 
 | Command | Behaviour |
 |---|---|
@@ -117,9 +124,9 @@ For a Plasma 6 widget: poll `status --json`, and run profile changes through a `
 
 ## Confirmed and assumed
 
-**Confirmed:** attribute list and values; the overflow in the installed 7.0.0-44 binary and its absence from 7.0.0-56; missing threshold and `charge_behaviour` files; the measurements above.
+**Confirmed:** attribute list and values; the overflow in the installed 7.0.0-44 binary and its absence from 7.0.0-56; missing threshold and `charge_behaviour` files; the profile write and restore on 7.0.0-56; the measurements above.
 
-**Assumed or untested:** that the write succeeds on 7.0.0-56; the exact cap and percentage display on this BIOS; that a restart is needed; anything about GBCO/SBCO on this board. The driver source read was upstream v7.0, not Ubuntu's patched tree; the key functions were checked in the binary.
+**Assumed or untested:** that the setting persists across a restart; the exact cap and percentage display on this BIOS; that a restart is needed; anything about GBCO/SBCO on this board. The driver source read was upstream v7.0, not Ubuntu's patched tree; the key functions were checked in the binary.
 
 ## Sources
 

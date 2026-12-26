@@ -20,7 +20,7 @@ sudo ./battery-control restore
 
 - True Bypass Charging and custom thresholds are not supported; `bypass` and `limit` say so and exit 3.
 - Profile writes are refused on Ubuntu 7.0.0 kernels before `-45` with no BIOS Setup password, because of an `hp_bioscfg` heap overflow.
-- The privileged write path is not yet tested on real hardware.
+- On 7.0.0-56, `profile health` and `restore` work on the real machine. Whether the profile then limits charging to about 80% is not yet tested.
 
 Details, evidence and rollback: [REPORT.md](REPORT.md).
 
