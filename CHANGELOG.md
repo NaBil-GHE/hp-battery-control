@@ -2,7 +2,9 @@
 
 Tags are `vN`; `v1.1` is reserved for the security-only patch.
 
-## 2.0.0 (unreleased)
+## 2.0.0 (2026-12-26, tag `v2`)
+
+Released as source only. The firmware write path has not been tested on real hardware.
 
 ### Security
 - Writes only on kernels verified to carry the fix for CVE-2026-138829.

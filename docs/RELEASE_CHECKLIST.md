@@ -9,6 +9,8 @@
 
 ## Assessment (2026-12-26)
 
+The owner published `v2` (source only, with a warning on the release page) although the source install was still assessed **NO-GO**. The blockers below remain open.
+
 | Artifact | Verdict | Blockers |
 |---|---|---|
 | v1.1 security patch | **GO after one hardware check** | apply and restore once on the EliteBook; its window text change is untested |

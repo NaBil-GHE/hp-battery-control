@@ -8,7 +8,7 @@ Open a GitHub security advisory on the repository ("Security" tab, "Report a vul
 
 | Version | Status |
 |---|---|
-| 2.0.0 | prepared, not released |
+| 2.0.0 (tag `v2`) | released 2026-12-26; contains the fixes. Its write path is untested on real hardware |
 | v1 | **affected by the issues below**; upgrade |
 
 ## Known issues in v1
