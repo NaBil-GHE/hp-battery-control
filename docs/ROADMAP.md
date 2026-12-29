@@ -12,7 +12,7 @@ Baseline (2026-12-26, branch `refactor/core-reliability`, Phase 1 uncommitted): 
 - [~] 5 Compatibility. Gaps: only one physical machine; other distributions simulated.
 - [x] 6 Architecture and performance (measurements in ARCHITECTURE.md).
 - [~] 7 Packaging. `.deb` built, not installed; PKGBUILD and RPM never built.
-- [x] 8 Documentation and identity. No license file (owner's decision).
+- [x] 8 Documentation and identity. MIT license.
 - [x] 9 Final QA: see RELEASE_CHECKLIST.md.
 
 ## Decisions

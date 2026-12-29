@@ -8,6 +8,7 @@ trap 'rm -rf "$work"' EXIT
 chmod 755 "$work"
 DESTDIR="$work" PREFIX=/usr sh install.sh --stage
 mkdir -p "$work/DEBIAN" dist
+install -Dm644 LICENSE "$work/usr/share/doc/hp-battery-control/copyright"
 size=$(du -sk "$work/usr" | cut -f1)
 cat > "$work/DEBIAN/control" <<CONTROL
 Package: hp-battery-control

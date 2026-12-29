@@ -5,7 +5,7 @@ pkgrel=1
 pkgdesc="Battery monitor and HP battery health profile control"
 arch=('any')
 url="https://github.com/NaBil-GHE/hp-battery-control"
-license=('custom:unlicensed')
+license=('MIT')
 depends=('python' 'polkit' 'plasma-workspace' 'kirigami' 'plasma5support')
 optdepends=('libnotify: notifications')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v${pkgver%.0.0}.tar.gz")
@@ -14,4 +14,5 @@ sha256sums=('SKIP')  # replace with the checksum of the published archive
 package() {
     cd "$srcdir/$pkgname-${pkgver%.0.0}"
     DESTDIR="$pkgdir" PREFIX=/usr sh install.sh --stage
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

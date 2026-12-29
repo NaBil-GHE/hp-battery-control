@@ -15,7 +15,7 @@ The owner published `v2` (source only, with a warning on the release page) altho
 |---|---|---|
 | v1.1 security patch | **GO after one hardware check** | apply and restore once on the EliteBook; its window text change is untested |
 | 2.0.0 source install | **NO-GO** | installed and opened on the EliteBook; no profile change, password dialog or timer tried there |
-| 2.0.0 `.deb` | **NO-GO** | never installed; no license |
+| 2.0.0 `.deb` | **NO-GO** | never installed |
 | Arch `PKGBUILD`, RPM spec | **NO-GO** | never built |
 
-No license file: publishing packages for others to redistribute needs the owner to choose one.
+License: MIT.

@@ -97,4 +97,4 @@ Run `restore` first if you changed the profile. Settings and history in your hom
 
 [Architecture](docs/ARCHITECTURE.md) · [Development](docs/DEVELOPMENT.md) · [Testing](docs/TESTING.md) · [Audit](docs/AUDIT.md) · [Investigation report](REPORT.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
 
-The repository has **no license file**, so no permission to reuse or redistribute it is granted.
+Released under the [MIT License](LICENSE).
